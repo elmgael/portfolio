@@ -1,0 +1,214 @@
+---
+import { home, landDots } from '../data/globe';
+---
+
+<canvas
+	class="globe"
+	data-dots={JSON.stringify(landDots)}
+	data-home={JSON.stringify(home)}
+	aria-hidden="true"></canvas>
+
+<style>
+	.globe {
+		display: block;
+		width: 100%;
+		aspect-ratio: 1;
+		border-radius: 50%;
+		cursor: grab;
+		touch-action: pan-y; /* vertical swipes still scroll the page on phones */
+	}
+
+	.globe:active {
+		cursor: grabbing;
+	}
+</style>
+
+<script>
+	// Dotted orthographic globe that sways gently around Portugal. Drag to spin it;
+	// it eases back on release. Static (no animation) for prefers-reduced-motion.
+	const RAD = Math.PI / 180;
+
+	for (const canvas of document.querySelectorAll<HTMLCanvasElement>('canvas.globe')) init(canvas);
+
+	function init(canvas: HTMLCanvasElement) {
+		const ctx = canvas.getContext('2d');
+		if (!ctx) return;
+
+		const raw: number[] = JSON.parse(canvas.dataset.dots ?? '[]');
+		const home: { lon: number; lat: number } = JSON.parse(canvas.dataset.home ?? '{}');
+		const n = raw.length / 2;
+		const lon = new Float32Array(n);
+		const sinLat = new Float32Array(n);
+		const cosLat = new Float32Array(n);
+		for (let i = 0; i < n; i++) {
+			lon[i] = raw[i * 2] * RAD;
+			sinLat[i] = Math.sin(raw[i * 2 + 1] * RAD);
+			cosLat[i] = Math.cos(raw[i * 2 + 1] * RAD);
+		}
+
+		const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		// View centre: a little south and east of Portugal so it sits upper-left of centre.
+		const base = { lon: home.lon + 12, lat: home.lat - 14 };
+		const rot = { ...base };
+		const target = (t: number) => ({
+			lon: base.lon + (reduceMotion ? 0 : 32 * Math.sin(t / 7000)),
+			lat: base.lat,
+		});
+
+		let colors = { text: '#000', pin: '#d00', surface: '#fff', bg: '#eee' };
+		const readColors = () => {
+			const s = getComputedStyle(document.documentElement);
+			const v = (name: string) => s.getPropertyValue(name).trim();
+			colors = {
+				text: v('--text'),
+				pin: v('--pin') || v('--accent'),
+				surface: v('--surface'),
+				bg: v('--bg'),
+			};
+		};
+
+		let dpr = 1;
+		let cssSize = 0;
+
+		const project = (lonR: number, sLat: number, cLat: number, l0: number, s0: number, c0: number) => {
+			const d = lonR - l0;
+			const cosD = Math.cos(d);
+			return {
+				depth: s0 * sLat + c0 * cLat * cosD, // > 0 means on the visible hemisphere
+				x: cLat * Math.sin(d),
+				y: c0 * sLat - s0 * cLat * cosD,
+			};
+		};
+
+		function draw(now: number) {
+			const W = canvas.width;
+			if (!W) return;
+			const R = W / 2;
+			const r = R * 0.965; // land radius, a hair inside the edge
+			ctx!.clearRect(0, 0, W, W);
+
+			// Ocean
+			const ocean = ctx!.createRadialGradient(R * 0.62, R * 0.55, R * 0.05, R, R, R);
+			ocean.addColorStop(0, colors.surface);
+			ocean.addColorStop(1, colors.bg);
+			ctx!.fillStyle = ocean;
+			ctx!.beginPath();
+			ctx!.arc(R, R, R, 0, Math.PI * 2);
+			ctx!.fill();
+
+			// Land dots, fading and shrinking towards the limb for depth.
+			const l0 = rot.lon * RAD;
+			const s0 = Math.sin(rot.lat * RAD);
+			const c0 = Math.cos(rot.lat * RAD);
+			const dotR = R * 0.0115;
+			ctx!.fillStyle = colors.text;
+			for (let i = 0; i < n; i++) {
+				const p = project(lon[i], sinLat[i], cosLat[i], l0, s0, c0);
+				if (p.depth <= 0) continue;
+				ctx!.globalAlpha = 0.12 + 0.55 * p.depth;
+				ctx!.beginPath();
+				ctx!.arc(R + r * p.x, R - r * p.y, dotR * (0.55 + 0.45 * p.depth), 0, Math.PI * 2);
+				ctx!.fill();
+			}
+			ctx!.globalAlpha = 1;
+
+			// Soft edge shading so it reads as a sphere.
+			const shade = ctx!.createRadialGradient(R * 0.8, R * 0.75, R * 0.55, R, R, R);
+			shade.addColorStop(0, 'rgba(0,0,0,0)');
+			shade.addColorStop(1, 'rgba(0,0,0,0.22)');
+			ctx!.fillStyle = shade;
+			ctx!.beginPath();
+			ctx!.arc(R, R, R, 0, Math.PI * 2);
+			ctx!.fill();
+
+			// Home marker with a pulsing ring.
+			const h = project(home.lon * RAD, Math.sin(home.lat * RAD), Math.cos(home.lat * RAD), l0, s0, c0);
+			if (h.depth > 0.05) {
+				const x = R + r * h.x;
+				const y = R - r * h.y;
+				const fade = Math.min(1, h.depth * 3);
+				ctx!.globalAlpha = fade;
+
+				if (!reduceMotion) {
+					const phase = (now % 2200) / 2200;
+					ctx!.strokeStyle = colors.pin;
+					ctx!.lineWidth = 1.5 * dpr;
+					ctx!.globalAlpha = fade * (1 - phase);
+					ctx!.beginPath();
+					ctx!.arc(x, y, R * 0.03 + R * 0.1 * phase, 0, Math.PI * 2);
+					ctx!.stroke();
+					ctx!.globalAlpha = fade;
+				}
+
+				ctx!.fillStyle = colors.pin;
+				ctx!.strokeStyle = colors.surface;
+				ctx!.lineWidth = 2 * dpr;
+				ctx!.beginPath();
+				ctx!.arc(x, y, R * 0.03, 0, Math.PI * 2);
+				ctx!.fill();
+				ctx!.stroke();
+				ctx!.globalAlpha = 1;
+			}
+		}
+
+		// Sizing
+		const resize = () => {
+			cssSize = canvas.getBoundingClientRect().width;
+			dpr = Math.min(window.devicePixelRatio || 1, 2);
+			canvas.width = canvas.height = Math.round(cssSize * dpr);
+			draw(performance.now());
+		};
+
+		// Animation loop, paused while the globe is off screen.
+		let raf = 0;
+		let onScreen = true;
+		let dragging = false;
+		const frame = (now: number) => {
+			if (!dragging) {
+				const t = target(now);
+				rot.lon += (t.lon - rot.lon) * 0.035;
+				rot.lat += (t.lat - rot.lat) * 0.035;
+			}
+			draw(now);
+			raf = onScreen ? requestAnimationFrame(frame) : 0;
+		};
+		const start = () => {
+			if (!reduceMotion && !raf) raf = requestAnimationFrame(frame);
+		};
+		new IntersectionObserver(([e]) => {
+			onScreen = e.isIntersecting;
+			if (onScreen) start();
+		}).observe(canvas);
+
+		// Drag to spin
+		let last: { x: number; y: number } | null = null;
+		canvas.addEventListener('pointerdown', (e) => {
+			dragging = true;
+			last = { x: e.clientX, y: e.clientY };
+			canvas.setPointerCapture(e.pointerId);
+		});
+		canvas.addEventListener('pointermove', (e) => {
+			if (!dragging || !last) return;
+			const k = 180 / Math.max(cssSize, 1);
+			rot.lon -= (e.clientX - last.x) * k;
+			rot.lat = Math.max(-60, Math.min(70, rot.lat + (e.clientY - last.y) * k));
+			last = { x: e.clientX, y: e.clientY };
+			if (reduceMotion) draw(performance.now());
+		});
+		const release = () => {
+			dragging = false;
+			last = null;
+			if (reduceMotion) {
+				Object.assign(rot, base);
+				draw(performance.now());
+			}
+		};
+		canvas.addEventListener('pointerup', release);
+		canvas.addEventListener('pointercancel', release);
+
+		readColors();
+		new ResizeObserver(resize).observe(canvas);
+		resize();
+		start();
+	}
+</script>

@@ -1,0 +1,11 @@
+---
+import Layout from '../layouts/Layout.astro';
+import CV from '../components/CV.astro';
+import { cv } from '../data/cv';
+
+const lang = 'en';
+---
+
+<Layout lang={lang} title={cv[lang].meta.title} description={cv[lang].meta.description}>
+	<CV lang={lang} />
+</Layout>
