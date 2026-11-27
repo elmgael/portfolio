@@ -196,7 +196,7 @@ export const cv: Record<Lang, CV> = {
 			greeting: 'Olá, sou o',
 			ctaPrimary: 'Contactar',
 			ctaSecondary: 'Ver experiência',
-			downloadCv: 'Descarregar CV',
+			downloadCv: 'Transferir CV',
 			languagesTitle: 'Idiomas',
 			email: 'Email',
 			switchLanguage: 'View in English',
